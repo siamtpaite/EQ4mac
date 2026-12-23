@@ -8,16 +8,27 @@ struct ContentView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
+            TitleRow()
             Header(state: state)
             PresetRow(state: state)
+            ChannelRow(state: state)
             Messages(state: state)
-            SpectrumView(state: state).frame(minHeight: 180)
+            SpectrumView(state: state).frame(minHeight: 140)
             BandSliders(state: state).frame(minHeight: 220)
             CompressionRow(state: state)
             FilmRow(state: state)
             Footer(state: state)
         }
         .padding(18)
+    }
+}
+
+private struct TitleRow: View {
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("EQ4mac").font(.title2.weight(.bold))
+            Text("by Siam T. Paite").font(.title3).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -65,6 +76,47 @@ private struct Header: View {
                 }
                 .pickerStyle(.segmented).fixedSize()
             }
+        }
+    }
+}
+
+/// Choosing Left/Right or Mid/Side only splits the sliders, so offer a way to hear
+/// each side and say what's playing.
+private struct ChannelRow: View {
+    let state: EQEngineState
+
+    var body: some View {
+        let settings = state.settings
+        if settings.mode != .stereo {
+            let names = settings.mode.curveNames
+            let same = settings.curves[0].values(for: settings.layout) == settings.curves[1].values(for: settings.layout)
+            // Right-aligned so it sits under Channels and Editing, where the eye already is.
+            HStack(spacing: 12) {
+                Spacer()
+                if state.soloCurve != nil {
+                    Text(settings.bypass ? "Bypass is on, so you're hearing everything, unchanged."
+                                         : playing(settings.mode, state.curveIndex))
+                        .font(.caption).foregroundStyle(.orange)
+                } else if same {
+                    Text("\(names[0]) and \(names[1]) are set the same, so this sounds like Stereo until you move a slider.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Toggle(isOn: Binding(get: { state.soloEditing }, set: { state.soloEditing = $0 })) {
+                    Label("Hear only \(names[state.curveIndex])", systemImage: "headphones")
+                }
+                .toggleStyle(.button)
+                .tint(.orange)
+                .fixedSize()
+            }
+        }
+    }
+
+    private func playing(_ mode: ChannelMode, _ curve: Int) -> String {
+        switch (mode, curve) {
+        case (.midSide, 0): return "Playing only what left and right share. Click the button again to hear everything."
+        case (.midSide, _): return "Playing only what differs between left and right (silent on mono sound). Click the button again to hear everything."
+        case (_, 0): return "Playing only the left side. Click the button again to hear everything."
+        default: return "Playing only the right side. Click the button again to hear everything."
         }
     }
 }
@@ -332,8 +384,6 @@ private struct CompressionRow: View {
                 Text(String(format: "now %+.1f dB", state.compressorDB))
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
-            Text("by Siam T. Paite")
-                .font(.caption).foregroundStyle(.secondary).fixedSize()
         }
     }
 }
@@ -374,10 +424,10 @@ private struct Footer: View {
     var body: some View {
         HStack(spacing: 18) {
             HStack(spacing: 8) {
-                Text("Pre-amp")
+                Text("Pre-amp").fixedSize()
                 Slider(value: Binding(get: { state.settings.preampDB }, set: { state.setPreamp(($0 * 10).rounded() / 10) }),
                        in: -24...24)
-                    .frame(width: 180).accessibilityLabel("Pre-amp gain")
+                    .frame(minWidth: 90, maxWidth: 180).accessibilityLabel("Pre-amp gain")
                 Text(String(format: "%+.1f dB", state.settings.preampDB)).monospacedDigit().frame(width: 64, alignment: .leading)
             }
             Toggle("Auto-gain", isOn: Binding(get: { state.settings.autoGain }, set: { state.setAutoGain($0) }))

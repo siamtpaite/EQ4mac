@@ -10,6 +10,8 @@ enum Main {
             SelfTest.run(report: URL(fileURLWithPath: arguments[i + 1]))
         } else if let i = arguments.firstIndex(of: "--systemtest"), i + 1 < arguments.count {
             SelfTest.runSystem(report: URL(fileURLWithPath: arguments[i + 1]))
+        } else if let i = arguments.firstIndex(of: "--channeltest"), i + 1 < arguments.count {
+            SelfTest.runChannels(report: URL(fileURLWithPath: arguments[i + 1]))
         } else if let i = arguments.firstIndex(of: "--logintest"), i + 1 < arguments.count {
             MainActor.assumeIsolated { SelfTest.runLogin(report: URL(fileURLWithPath: arguments[i + 1])) }
         } else if let i = arguments.firstIndex(of: "--snapshot"), i + 1 < arguments.count {
@@ -48,6 +50,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { LoginItem.shared.refresh() }
+        }
+        // don't leave one side muted with its button out of sight
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification, object: nil, queue: .main) { note in
+            MainActor.assumeIsolated {
+                if (note.object as? NSWindow)?.title == "EQ4mac" { Self.state.soloEditing = false }
+            }
         }
         // no point drawing a spectrum nobody can see
         NotificationCenter.default.addObserver(

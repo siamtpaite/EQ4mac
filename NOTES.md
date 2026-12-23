@@ -12,17 +12,26 @@
 - Low-volume mode: "normal" is the volume when first switched on, per output. Bass 0.3 dB per dB down
   (max 9), treble 0.1 (max 3), overall trim of half the bass lift to keep the limiter idle.
 
+- "Hear only …" solos the curve being edited. Added because the owner expected choosing Left/Right or
+  Mid/Side to change the sound. Never saved; ends on mode change, preset, reset, output change, EQ off
+  and window close. Auto-gain holds still while it's on.
+
 ## Verified on this Mac (macOS 14.8.5, Mac mini)
 - `eqtests`; thread sanitizer run on the engine.
 - Live, 2026-12-23: `--selftest` (+6 dB measured +5.98, strong compression +2.20) and `--systemtest`
-  (no feedback) on a Bluetooth speaker with a microphone (INTEX ROAR 301, 44.1 kHz).
+  (no feedback) on a Bluetooth headset with a microphone (INTEX ROAR 301, 44.1 kHz).
 - Live: start, switch Mac mini Speakers <-> LG ULTRAWIDE, quit.
 - Permission unanswered: no capture devices created, quit in 0.5 s.
 - About 18% of one core with the window open and a tone playing.
 - 0.2.0: `--selftest`, `--systemtest`, `--logintest`; output switching restored per-output settings;
   volume changes picked up on Mac mini Speakers and INTEX ROAR 301. About 24% of one core.
 
+- 2026-12-23: `--channeltest` on INTEX ROAR 301: left/right and mid/side stay apart through live capture.
+- 2026-12-23: `--channeltest` also passes for hear-only Left, Right, Mid and Side.
+- 2026-12-23: the owner confirmed by ear that hear-only works on the INTEX headset.
+
 ## Not yet verified
+- Left/right placement on physical speakers, by ear.
 - Processor load with the window closed.
 - Compression by ear, and with protected streaming video (Netflix, Apple TV) captured at all.
 - Open at login across a real restart (does the window stay closed?).

@@ -1,5 +1,9 @@
 name: Build and test
-on: [push, pull_request]
+# Branch pushes only: a release tag would start a second run of the same commit.
+on:
+  push:
+    branches: [main]
+  pull_request:
 permissions:
   contents: read
 jobs:

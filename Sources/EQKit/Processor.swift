@@ -15,7 +15,7 @@ public final class Processor {
     deinit { eq_engine_destroy(handle) }
 
     @discardableResult
-    public func apply(_ settings: EQSettings, volumeDrop: Double = 0) -> Bool {
+    public func apply(_ settings: EQSettings, volumeDrop: Double = 0, solo: Int? = nil) -> Bool {
         let a = settings.filters(curve: 0, sampleRate: sampleRate, volumeDrop: volumeDrop)
         let b = settings.mode == .stereo ? a : settings.filters(curve: 1, sampleRate: sampleRate, volumeDrop: volumeDrop)
         let voice = settings.voiceBoost ? VoiceBoost.filters(sampleRate: sampleRate) : []
@@ -23,7 +23,7 @@ public final class Processor {
         let preamp = settings.preampDB + (settings.lowVolume ? LowVolume(drop: volumeDrop).trimDB : 0)
         func publish(_ compressor: UnsafePointer<EQCompressor>?) -> Bool {
             eq_engine_set_plan(handle, a, Int32(a.count), b, Int32(b.count),
-                               Int32(settings.mode.rawValue), pow(10, preamp / 20),
+                               Int32(settings.mode.rawValue), Int32(solo.map { $0 + 1 } ?? 0), pow(10, preamp / 20),
                                settings.bypass ? 1 : 0, settings.autoGain ? 1 : 0, compressor,
                                voice, Int32(voice.count)) == 0
         }

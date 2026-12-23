@@ -11,6 +11,7 @@ public final class EQEngineState {
     public private(set) var settings: EQSettings {
         didSet {
             guard settings != oldValue else { return }
+            if settings.mode != oldValue.mode { soloEditing = false }
             save()
             applyToAudio()
             updateResponse()
@@ -32,7 +33,15 @@ public final class EQEngineState {
     public var errorMessage: String?
     public var notice: String?
     /// Which curve the sliders edit: 0 = left/mid/both, 1 = right/side.
-    public var selectedCurve = 0
+    public var selectedCurve = 0 {
+        didSet { if selectedCurve != oldValue && soloEditing { applyToAudio() } }
+    }
+    /// Plays only the side being edited, to check it by ear. Never saved.
+    public var soloEditing = false {
+        didSet { if soloEditing != oldValue { applyToAudio() } }
+    }
+    /// The curve playing on its own, or nil when you hear everything.
+    public var soloCurve: Int? { soloEditing && settings.mode != .stereo ? selectedCurve : nil }
 
     public private(set) var presets: [Preset] = []
     public private(set) var remembersPerOutput = true
@@ -105,7 +114,7 @@ public final class EQEngineState {
     private func applyToAudio() {
         // while switching outputs, the new output's settings mustn't reach the old one
         guard let audio, outputDevice == nil || audio.deviceID == outputDevice else { return }
-        audio.processor.apply(settings, volumeDrop: volumeDrop)
+        audio.processor.apply(settings, volumeDrop: volumeDrop, solo: soloCurve)
     }
 
     private func updateResponse() {
@@ -128,6 +137,7 @@ public final class EQEngineState {
             errorMessage = nil
             start()
         } else {
+            soloEditing = false
             stop()
         }
     }
@@ -171,6 +181,7 @@ public final class EQEngineState {
         guard let preset = presets.first(where: { $0.name == name }) else { return }
         var next = preset.settings
         next.bypass = settings.bypass
+        soloEditing = false
         if next.mode == .stereo { selectedCurve = 0 }
         if next.lowVolume { rememberNormalVolumeIfUnset() }
         settings = next
@@ -200,6 +211,7 @@ public final class EQEngineState {
             outputUID = uid
             defaults.set(uid, forKey: "lastOutput")
             normalVolumeDB = normalVolumes[uid]
+            soloEditing = false
             self.volumeDB = volumeDB
             if remembersPerOutput, let previous, previous != uid {
                 if let saved = profiles[uid] {
@@ -310,6 +322,7 @@ public final class EQEngineState {
     public func setCompression(_ level: CompressionLevel) { settings.compression = level }
 
     public func reset() {
+        soloEditing = false
         var next = settings
         next.curves = [.flat, .flat]
         next.secondCurveEdited = false

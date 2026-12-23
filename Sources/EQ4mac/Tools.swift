@@ -164,17 +164,97 @@ enum SelfTest {
         exit(ok ? 0 : 1)
     }
 
-    private static func writeTone(to url: URL, seconds: Int) throws {
-        let rate = 48000, samples = rate * seconds
+    /// Checks that left and right stay apart through live capture: a tone in one
+    /// channel only, then each curve cut in turn. Silent, and other apps don't disturb it.
+    static func runChannels(report: URL) {
+        var lines: [String] = []
+        func log(_ line: String) {
+            lines.append(line)
+            try? lines.joined(separator: "\n").appending("\n").write(to: report, atomically: true, encoding: .utf8)
+        }
+        guard waitForPermission(log) else {
+            log("no recording permission")
+            log("RESULT: FAIL")
+            exit(1)
+        }
+        func cut(_ mode: ChannelMode, curve: Int) -> EQSettings {
+            var s = EQSettings()
+            s.mode = mode
+            s.curves[curve] = Curve(frequencies: [20, 20000], gains: [-24, -24])
+            return s
+        }
+        // For a tone on one side only, cutting mid or side leaves half of it on each speaker.
+        func flat(_ mode: ChannelMode) -> EQSettings {
+            var s = EQSettings()
+            s.mode = mode
+            return s
+        }
+        // nil for left or right means that speaker should be silent
+        let cases: [(String, EQSettings, solo: Int?, left: Float?, right: Float?)] = [
+            ("Left/Right, left cut ", cut(.leftRight, curve: 0), nil, -24, 0),
+            ("Left/Right, right cut", cut(.leftRight, curve: 1), nil, 0, -24),
+            ("Mid/Side, mid cut    ", cut(.midSide, curve: 0), nil, -5.5, -5.5),
+            ("Mid/Side, side cut   ", cut(.midSide, curve: 1), nil, -5.5, -5.5),
+            ("Hear only Left       ", flat(.leftRight), 0, 0, nil),
+            ("Hear only Right      ", flat(.leftRight), 1, nil, 0),
+            ("Hear only Mid        ", flat(.midSide), 0, -6, -6),
+            ("Hear only Side       ", flat(.midSide), 1, -6, -6),
+        ]
+        let tone = FileManager.default.temporaryDirectory.appendingPathComponent("eq4mac-tone.wav")
+        var ok = true
+        for channel in [0, 1] {
+            let player = Process()
+            do {
+                try writeTone(to: tone, seconds: 20, only: channel)
+                player.executableURL = URL(fileURLWithPath: "/usr/bin/afplay")
+                player.arguments = [tone.path]
+                try player.run()
+                usleep(1_500_000)
+                let audio = try SystemAudio(source: .silentTest(player.processIdentifier), settings: EQSettings())
+                usleep(1_000_000)
+                log("\(channel == 0 ? "left" : "right")-only tone on \(audio.deviceName):")
+                for test in cases {
+                    audio.processor.apply(test.1, solo: test.solo)
+                    usleep(600_000)
+                    _ = audio.processor.takeStats()
+                    usleep(900_000)
+                    let stats = audio.processor.takeStats()
+                    let got = 20 * log10(max(stats.outputPeak, 1e-6) / max(stats.inputPeak, 1e-6))
+                    let want = channel == 0 ? test.left : test.right
+                    let pass = stats.inputPeak > 0.02 && (want.map { abs(got - $0) < 1.5 } ?? (got < -60))
+                    ok = ok && pass
+                    log(String(format: "  %@ %+6.1f dB (want %@), captured %.4f %@", test.0, got,
+                               want.map { String(format: "%+.1f", $0) } ?? "silence",
+                               stats.inputPeak, pass ? "ok" : "WRONG"))
+                }
+                audio.stop()
+            } catch {
+                log(error.localizedDescription)
+                ok = false
+            }
+            if player.isRunning { player.terminate() }
+        }
+        try? FileManager.default.removeItem(at: tone)
+        log(ok ? "RESULT: PASS" : "RESULT: FAIL")
+        exit(ok ? 0 : 1)
+    }
+
+    /// Mono, or with `only` set, a stereo file with the tone on that side (0 = left).
+    private static func writeTone(to url: URL, seconds: Int, only: Int? = nil) throws {
+        let rate = 48000, samples = rate * seconds, channels = only == nil ? 1 : 2
         var data = Data()
         func u32(_ v: Int) { withUnsafeBytes(of: UInt32(v).littleEndian) { data.append(contentsOf: $0) } }
         func u16(_ v: Int) { withUnsafeBytes(of: UInt16(v).littleEndian) { data.append(contentsOf: $0) } }
-        data.append(contentsOf: Array("RIFF".utf8)); u32(36 + samples * 2)
-        data.append(contentsOf: Array("WAVEfmt ".utf8)); u32(16); u16(1); u16(1); u32(rate); u32(rate * 2); u16(2); u16(16)
-        data.append(contentsOf: Array("data".utf8)); u32(samples * 2)
+        let bytes = samples * channels * 2
+        data.append(contentsOf: Array("RIFF".utf8)); u32(36 + bytes)
+        data.append(contentsOf: Array("WAVEfmt ".utf8)); u32(16); u16(1); u16(channels); u32(rate)
+        u32(rate * channels * 2); u16(channels * 2); u16(16)
+        data.append(contentsOf: Array("data".utf8)); u32(bytes)
         for i in 0..<samples {
             let v = Int16(0.03 * 32767 * sin(2 * .pi * 1000 * Double(i) / Double(rate)))
-            withUnsafeBytes(of: v.littleEndian) { data.append(contentsOf: $0) }
+            for channel in 0..<channels {
+                u16(Int(UInt16(bitPattern: only == nil || only == channel ? v : 0)))
+            }
         }
         try data.write(to: url)
     }

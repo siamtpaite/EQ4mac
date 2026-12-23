@@ -441,6 +441,58 @@ do {
     check(abs(off) < 0.01, "bypass also switches voice boost off")
 }
 
+// MARK: hearing one side
+do {
+    // different tones on each side, so any leak shows
+    let l = sine(300, amplitude: 0.2, count: 24000), r = sine(1700, amplitude: 0.1, count: 24000)
+    func play(_ s: EQSettings, solo: Int?) -> (left: [Float], right: [Float]) {
+        let p = Processor(sampleRate: 48000)!
+        p.apply(s, solo: solo)
+        let out = p.process(left: l, right: r)
+        let d = p.latencyFrames
+        return (Array(out.left[(d + 4000)...]), Array(out.right[(d + 4000)...]))
+    }
+    func same(_ a: [Float], _ b: (Int) -> Float) -> Bool {
+        a.indices.allSatisfy { abs(a[$0] - b($0 + 4000)) < 1e-5 }
+    }
+    var s = EQSettings()
+    s.mode = .leftRight
+    let left = play(s, solo: 0), right = play(s, solo: 1)
+    check(same(left.left, { l[$0] }) && left.right.allSatisfy { $0 == 0 }, "hear only Left mutes the right side")
+    check(same(right.right, { r[$0] }) && right.left.allSatisfy { $0 == 0 }, "hear only Right mutes the left side")
+    s.voiceBoost = true
+    check(play(s, solo: 0).right.allSatisfy { $0 == 0 }, "voice boost doesn't leak into the muted side")
+    s.voiceBoost = false
+    s.mode = .midSide
+    let mid = play(s, solo: 0), side = play(s, solo: 1)
+    check(same(mid.left, { 0.5 * (l[$0] + r[$0]) }) && mid.left == mid.right, "hear only Mid plays the shared part on both")
+    check(same(side.left, { 0.5 * (l[$0] - r[$0]) }) && zip(side.left, side.right).allSatisfy { $0 == -$1 },
+          "hear only Side plays the difference")
+    s.mode = .stereo
+    check(same(play(s, solo: 0).right, { r[$0] }), "stereo ignores it")
+    s.mode = .leftRight
+    s.bypass = true
+    check(same(play(s, solo: 0).right, { r[$0] }), "bypass ignores it")
+}
+@MainActor func soloStateTests() {
+    let suite = "eq4mac.tests.solo"
+    let defaults = UserDefaults(suiteName: suite)!
+    defaults.removePersistentDomain(forName: suite)
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let state = EQEngineState(defaults: defaults)
+    state.setMode(.leftRight)
+    state.soloEditing = true
+    state.selectedCurve = 1
+    check(state.soloCurve == 1, "hear-only follows the side being edited")
+    check(EQEngineState(defaults: defaults).soloCurve == nil, "hear-only is never saved")
+    state.setMode(.midSide)
+    check(!state.soloEditing && state.soloCurve == nil, "changing channel mode ends hear-only")
+    state.soloEditing = true
+    state.reset()
+    check(!state.soloEditing, "reset ends hear-only")
+}
+MainActor.assumeIsolated { soloStateTests() }
+
 // MARK: low-volume mode
 do {
     check(LowVolume(drop: 0).bassDB == 0 && LowVolume(drop: -10).bassDB == 0 && LowVolume(drop: .nan).bassDB == 0,

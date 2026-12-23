@@ -8,6 +8,8 @@
 typedef struct { double b0, b1, b2, a1, a2; } EQBiquad;
 
 enum { EQ_MODE_STEREO = 0, EQ_MODE_LEFT_RIGHT = 1, EQ_MODE_MID_SIDE = 2 };
+/* Play everything, only left (or mid), or only right (or side). Ignored in stereo mode. */
+enum { EQ_LISTEN_BOTH = 0, EQ_LISTEN_FIRST = 1, EQ_LISTEN_SECOND = 2 };
 
 typedef struct EQEngine EQEngine;
 
@@ -36,7 +38,7 @@ void eq_engine_destroy(EQEngine *engine); /* only after audio has stopped */
 int eq_engine_set_plan(EQEngine *engine,
                        const EQBiquad *a, int countA,
                        const EQBiquad *b, int countB,
-                       int mode, double preampLinear, int bypass, int autoGain,
+                       int mode, int listen, double preampLinear, int bypass, int autoGain,
                        const EQCompressor * _Nullable compressor, /* NULL = off */
                        const EQBiquad * _Nullable voice, int countVoice);
 

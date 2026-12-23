@@ -47,7 +47,8 @@ The app is only signed for local use, so **every rebuild makes macOS ask for per
 
 - 12 / 24 / 36 bands, evenly spaced from 20 Hz to 20 kHz. (Not "ISO" bands; ISO third-octave has 31.)
 - Sliders are corrected so overlapping filters add up to what you set (within about 0.2 dB when all match).
-- Stereo, Left/Right and Mid/Side (centre vs. sides).
+- Stereo, Left/Right and Mid/Side (centre vs. sides). Choosing a mode only splits the sliders: the sound
+  changes when you move them. Press **Hear only …**, just under **Editing**, to listen to the side you're editing on its own.
 - **Compression** for films (Off / Light / Medium / Strong): lifts quiet sound, softens loud sound.
   Also in the menu bar. See below.
 - **Presets** you name ("Film", "Music"), with settings remembered for each output. See below.
@@ -114,6 +115,7 @@ scripts/swiftpm.sh run -c release eqtests
 # live checks on the real audio path (need the permission):
 open -W -n build/EQ4mac.app --args --selftest "$PWD/build/selftest.txt"      # silent
 open -W -n build/EQ4mac.app --args --systemtest "$PWD/build/systemtest.txt"  # quiet beep
+open -W -n build/EQ4mac.app --args --channeltest "$PWD/build/channeltest.txt"  # silent, left/right and mid/side
 ```
 
 Quit EQ4mac before running the live checks. Use `scripts/swiftpm.sh` instead of `swift`: it works around
@@ -130,8 +132,8 @@ leftover files in an older Command Line Tools install.
 ## What has and hasn't been checked
 
 Checked on a Mac mini, macOS 14.8.5: the automated tests; live capture and playback; switching between
-built-in speakers, an LG monitor and a Bluetooth speaker; reading volume changes on the built-in and
-Bluetooth speakers; adding and removing the login item. Processor use was about 24% of one core with the
+built-in speakers, an LG monitor and a Bluetooth headset; reading volume changes on the built-in speakers
+and the headset; **Hear only**, by ear, on the headset; adding and removing the login item. Processor use was about 24% of one core with the
 window open and sound playing.
 
 Not checked: other Macs, macOS 15 or newer, AirPods, sleep/wake, sample-rate changes, copy-protected

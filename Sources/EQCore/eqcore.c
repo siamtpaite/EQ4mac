@@ -27,7 +27,7 @@ typedef struct {
     vDSP_biquad_SetupD setup[3];
     int sections[3];
     double delay[3][2 * MAX_SECTIONS + 2];
-    int mode;
+    int mode, listen;
     double preamp;
     int bypass;
     int autoGain;
@@ -163,7 +163,7 @@ static int plan_set_channel(Plan *plan, int channel, const EQBiquad *filters, in
 }
 
 int eq_engine_set_plan(EQEngine *e, const EQBiquad *a, int countA, const EQBiquad *b, int countB,
-                       int mode, double preampLinear, int bypass, int autoGain,
+                       int mode, int listen, double preampLinear, int bypass, int autoGain,
                        const EQCompressor *compressor,
                        const EQBiquad *voice, int countVoice) {
     plan_free(atomic_exchange(&e->retired, NULL));
@@ -171,6 +171,7 @@ int eq_engine_set_plan(EQEngine *e, const EQBiquad *a, int countA, const EQBiqua
     if (!plan) return -1;
     if (mode == EQ_MODE_STEREO) { b = a; countB = countA; }
     plan->mode = mode;
+    plan->listen = mode == EQ_MODE_STEREO ? EQ_LISTEN_BOTH : listen;
     plan->preamp = isfinite(preampLinear) ? preampLinear : 1.0;
     plan->bypass = bypass;
     plan->autoGain = autoGain;
@@ -233,16 +234,31 @@ static void run_plan(Plan *plan, const double *inL, const double *inR,
         outL[i] = midSide ? y0[i] + y1[i] : y0[i];
         outR[i] = midSide ? y0[i] - y1[i] : y1[i];
     }
-    if (!plan->setup[2]) return;
-    /* Voice boost works on what both speakers share, whatever mode the EQ is in. */
-    for (int i = 0; i < n; i++) {
-        x0[i] = 0.5 * (outL[i] + outR[i]);
-        x1[i] = 0.5 * (outL[i] - outR[i]);
+    if (plan->setup[2]) {
+        /* Voice boost works on what both speakers share, whatever mode the EQ is in. */
+        for (int i = 0; i < n; i++) {
+            x0[i] = 0.5 * (outL[i] + outR[i]);
+            x1[i] = 0.5 * (outL[i] - outR[i]);
+        }
+        run_channel(plan, 2, x0, y0, n);
+        for (int i = 0; i < n; i++) {
+            outL[i] = y0[i] + x1[i];
+            outR[i] = y0[i] - x1[i];
+        }
     }
-    run_channel(plan, 2, x0, y0, n);
+    if (plan->listen == EQ_LISTEN_BOTH) return;
+    /* last, so nothing above can leak the muted part back in */
+    const int first = plan->listen == EQ_LISTEN_FIRST;
     for (int i = 0; i < n; i++) {
-        outL[i] = y0[i] + x1[i];
-        outR[i] = y0[i] - x1[i];
+        if (midSide) {
+            const double part = 0.5 * (first ? outL[i] + outR[i] : outL[i] - outR[i]);
+            outL[i] = part;
+            outR[i] = first ? part : -part;
+        } else if (first) {
+            outR[i] = 0;
+        } else {
+            outL[i] = 0;
+        }
     }
 }
 
@@ -370,6 +386,8 @@ static void process_chunk(EQEngine *e, const float *inL, const float *inR,
     }
 
     const int compensate = e->current && e->current->autoGain && !e->current->bypass;
+    /* muting a side mustn't make auto-gain turn the other one up */
+    const int soloed = e->current && e->current->listen && !e->current->bypass;
     const uint64_t write = atomic_load_explicit(&e->scopeWrite, memory_order_relaxed);
     const EQCompressor *compressor =
         e->current && e->current->compress && !e->current->bypass ? &e->current->compressor : NULL;
@@ -377,7 +395,7 @@ static void process_chunk(EQEngine *e, const float *inL, const float *inR,
     for (int i = 0; i < n; i++) {
         const double in = 0.5 * (dryL[i] * dryL[i] + dryR[i] * dryR[i]);
         const double out = 0.5 * (wetL[i] * wetL[i] + wetR[i] * wetR[i]);
-        if (in > 1e-7) {                                   /* hold during silence */
+        if (in > 1e-7 && !soloed) {                        /* hold during silence */
             e->inputPower += (in - e->inputPower) * e->powerCoefficient;
             e->outputPower += (out - e->outputPower) * e->powerCoefficient;
         }
