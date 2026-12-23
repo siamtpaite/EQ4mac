@@ -276,6 +276,8 @@ private struct CompressionRow: View {
                 Text(String(format: "now %+.1f dB", state.compressorDB))
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
             }
+            Text("by Siam T. Paite")
+                .font(.caption).foregroundStyle(.secondary).fixedSize()
         }
     }
 }

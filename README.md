@@ -10,6 +10,14 @@ No driver, no admin password, nothing added to your list of sound outputs. Free 
 > **Early release.** It has been run on one Mac only (Mac mini, macOS 14.8.5). Start with your volume
 > low. If anything sounds wrong, quit from the menu bar icon and your sound goes back to normal.
 
+## Why I built this
+
+I couldn't find a really usable equalizer for macOS that was totally free, so I built one myself. Here it
+is, open source, so the whole community can help with "giving" it to the public.
+
+Contributions are welcome: [report a bug or suggest an idea](https://github.com/siamtpaite/EQ4mac/issues),
+or send a pull request. Testing on a Mac other than a Mac mini is a great place to start.
+
 ## Install
 
 1. Download the `.dmg` from the [latest release](https://github.com/siamtpaite/EQ4mac/releases/latest).

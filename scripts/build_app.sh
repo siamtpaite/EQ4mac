@@ -7,5 +7,7 @@ app=build/EQ4mac.app
 mkdir -p "$app/Contents/MacOS"
 cp .build/release/EQ4mac "$app/Contents/MacOS/EQ4mac"
 cp Resources/Info.plist "$app/Contents/Info.plist"
+mkdir -p "$app/Contents/Resources"
+cp Resources/AppIcon.icns "$app/Contents/Resources/AppIcon.icns"
 codesign --force --sign - "$app"
 echo "Built $app"

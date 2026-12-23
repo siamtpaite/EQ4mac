@@ -23,3 +23,8 @@
 
 ## Gotchas
 - Without the recording permission, Core Audio calls block for 60 s, then "succeed" with silent audio.
+
+## App icon
+- `scripts/make_icon.sh` rebuilds `Resources/AppIcon.icns` from `Resources/icon-art.png` (`A` = sliders beside
+  the symbol, default `B` = symbol behind them). Sizes of 64 px and under show the symbol only.
+- The art was supplied by the owner, who asked for it to be published. Its original source isn't recorded.
