@@ -1,0 +1,114 @@
+# EQ4mac
+
+A system-wide equalizer for macOS 14.2 and later: 12, 24 or 36 bands, applied to everything your Mac plays.
+No driver, no admin password, nothing added to your list of sound outputs. Free and open source.
+
+![The EQ4mac window with 36 bands](docs/screenshot.png)
+
+*The sound graph in this picture uses sample data.*
+
+> **Early release.** It has been run on one Mac only (Mac mini, macOS 14.8.5). Start with your volume
+> low. If anything sounds wrong, quit from the menu bar icon and your sound goes back to normal.
+
+## Install
+
+1. Download the `.dmg` from the [latest release](https://github.com/siamtpaite/EQ4mac/releases/latest).
+2. Open it and drag **EQ4mac** onto **Applications**.
+3. Open EQ4mac. macOS blocks it the first time, because it isn't notarized (checked by Apple).
+   If you trust it: **System Settings → Privacy & Security → Open Anyway**.
+4. Press **Turn EQ on** and click **Allow** when macOS asks to record system audio. That is how the
+   app gets your Mac's sound to equalize. Nothing is saved or sent anywhere.
+
+If you clicked "Don't Allow": System Settings → Privacy & Security → Screen & System Audio Recording.
+
+Needs macOS 14.2 or later on an Apple silicon Mac (M1 or newer). There is no iPhone or iPad version.
+
+## Build it yourself
+
+```bash
+scripts/build_app.sh        # makes build/EQ4mac.app
+open build/EQ4mac.app
+scripts/make_dmg.sh         # makes build/EQ4mac-<version>.dmg
+```
+
+Needs Apple's Command Line Tools (`xcode-select --install`). Full Xcode isn't needed.
+
+The app is only signed for local use, so **every rebuild makes macOS ask for permission again**.
+
+## What's in it
+
+- 12 / 24 / 36 bands, evenly spaced from 20 Hz to 20 kHz. (Not "ISO" bands; ISO third-octave has 31.)
+- Sliders are corrected so overlapping filters add up to what you set (within about 0.2 dB when all match).
+- Stereo, Left/Right and Mid/Side (centre vs. sides).
+- **Compression** for films (Off / Light / Medium / Strong): lifts quiet sound, softens loud sound.
+  Also in the menu bar. See below.
+- Pre-amp ±24 dB, a peak limiter that's always on, and optional auto-gain that evens out loudness.
+- Live spectrum, before and after.
+- Import AutoEQ (`ParametricEQ`, `FixedBandEQ`, `GraphicEQ`) and REW filter-settings text files,
+  either onto the sliders or as the file's exact filters.
+- Menu bar icon; closing the window leaves the EQ running. Follows you when you change outputs.
+
+## Compression
+
+| Level | A whisper | Dialogue | An explosion | Good for |
+|---|---|---|---|---|
+| Off | unchanged | unchanged | unchanged | Music, full cinema range |
+| Light | a bit louder | unchanged | a bit softer | Daytime films |
+| Medium | clearly louder | unchanged | clearly softer | Most TV and films |
+| Strong | much louder | unchanged | much softer | Late at night |
+
+"Dialogue" means the usual level of film speech. Louder material, such as many YouTube videos,
+gets turned down somewhat.
+
+- Keep the video player's own volume slider high and set loudness with your speaker or monitor volume.
+  A low player volume makes everything look "quiet" to the compressor.
+- Silence and very faint hiss are not lifted.
+- It runs after the EQ and before the limiter. **Bypass** switches it off along with the EQ.
+
+## How it works
+
+Core Audio "process tap" (captures all other apps, muting their direct output only while EQ4mac reads it)
++ a private aggregate device (capture and real output on one clock) → C audio callback → your speakers.
+
+| Folder | What |
+|---|---|
+| `Sources/EQCore` | Real-time audio: filters, crossfade, compressor, limiter. C, no allocation or locks. |
+| `Sources/EQKit` | Filter design, slider correction, importer, capture set-up, app state. |
+| `Sources/EQ4mac` | Window, menu bar, self-tests. |
+| `Sources/eqtests` | Tests (no sound, no permission needed). |
+
+## Testing
+
+```bash
+scripts/swiftpm.sh run -c release eqtests
+# live checks on the real audio path (need the permission):
+open -W -n build/EQ4mac.app --args --selftest "$PWD/build/selftest.txt"      # silent
+open -W -n build/EQ4mac.app --args --systemtest "$PWD/build/systemtest.txt"  # quiet beep
+```
+
+Quit EQ4mac before running the live checks. Use `scripts/swiftpm.sh` instead of `swift`: it works around
+leftover files in an older Command Line Tools install.
+
+## Limits
+
+- Surround sound is mixed down to stereo.
+- Can't use a combined (aggregate or multi-output) device as the output.
+- Adds a little delay (about 13 ms on the built-in speakers).
+- Permission checking uses a private macOS function, so this isn't suitable for the App Store as is,
+  and a future macOS update could change how it behaves.
+
+## What has and hasn't been checked
+
+Checked on a Mac mini, macOS 14.8.5: the automated tests; live capture and playback; switching between
+built-in speakers and an LG monitor; a Bluetooth speaker with a microphone. Processor use was about 18%
+of one core with the window open and sound playing.
+
+Not checked: other Macs, macOS 15 or newer, AirPods, sleep/wake, sample-rate changes, copy-protected
+video (Netflix, Apple TV), and how the compression levels sound over a whole film.
+
+[Bug reports](https://github.com/siamtpaite/EQ4mac/issues) are welcome. Please include your Mac model,
+macOS version and output device.
+
+## License
+
+[MIT](LICENSE). EQ4mac is an independent project, not affiliated with eqMac, AutoEQ, REW or Apple.

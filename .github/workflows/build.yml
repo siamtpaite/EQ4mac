@@ -1,0 +1,11 @@
+name: Build and test
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - run: scripts/swiftpm.sh run -c release eqtests
+      - run: scripts/build_app.sh
