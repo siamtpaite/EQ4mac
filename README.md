@@ -50,6 +50,9 @@ The app is only signed for local use, so **every rebuild makes macOS ask for per
 - Stereo, Left/Right and Mid/Side (centre vs. sides).
 - **Compression** for films (Off / Light / Medium / Strong): lifts quiet sound, softens loud sound.
   Also in the menu bar. See below.
+- **Presets** you name ("Film", "Music"), with settings remembered for each output. See below.
+- **Voice boost** and **Low-volume mode** for films and late nights. See below.
+- **Open at login**, starting quietly in the menu bar.
 - Pre-amp ±24 dB, a peak limiter that's always on, and optional auto-gain that evens out loudness.
 - Live spectrum, before and after.
 - Import AutoEQ (`ParametricEQ`, `FixedBandEQ`, `GraphicEQ`) and REW filter-settings text files,
@@ -72,6 +75,25 @@ gets turned down somewhat.
   A low player volume makes everything look "quiet" to the compressor.
 - Silence and very faint hiss are not lifted.
 - It runs after the EQ and before the limiter. **Bypass** switches it off along with the EQ.
+
+## Presets and outputs
+
+- **Save as…** stores the sliders, channel mode, pre-amp, compression and the two switches under a name.
+- With **Remember settings for each output** on (the default), speakers, monitor and headphones each
+  get their own settings back. An output EQ4mac hasn't seen before starts flat, so a bass boost meant
+  for small speakers doesn't land on your headphones.
+
+## Voice boost and low-volume mode
+
+- **Voice boost** lifts speech by about 5 dB, only in the centre of the sound (what left and right
+  share). Centred music is lifted too.
+- **Low-volume mode** adds bass and a little treble as you turn down, because ears lose them at low
+  levels. Set your usual volume first, then switch it on: that level counts as normal and nothing is
+  added there. **This is my normal volume** resets it. At most +9 dB of bass and +3 dB of treble; the
+  overall level drops a little more at the same time so the added bass doesn't distort.
+  The amounts are approximate and not tuned to your speakers.
+- Low-volume mode needs an output that tells macOS its volume. Many HDMI and DisplayPort monitors don't.
+- Turn **Open at login** on only after dragging EQ4mac into Applications.
 
 ## How it works
 
@@ -108,11 +130,13 @@ leftover files in an older Command Line Tools install.
 ## What has and hasn't been checked
 
 Checked on a Mac mini, macOS 14.8.5: the automated tests; live capture and playback; switching between
-built-in speakers and an LG monitor; a Bluetooth speaker with a microphone. Processor use was about 18%
-of one core with the window open and sound playing.
+built-in speakers, an LG monitor and a Bluetooth speaker; reading volume changes on the built-in and
+Bluetooth speakers; adding and removing the login item. Processor use was about 24% of one core with the
+window open and sound playing.
 
 Not checked: other Macs, macOS 15 or newer, AirPods, sleep/wake, sample-rate changes, copy-protected
-video (Netflix, Apple TV), and how the compression levels sound over a whole film.
+video (Netflix, Apple TV), an actual restart with Open at login on, and how compression, voice boost and
+low-volume mode sound.
 
 [Bug reports](https://github.com/siamtpaite/EQ4mac/issues) are welcome. Please include your Mac model,
 macOS version and output device.

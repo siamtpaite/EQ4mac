@@ -23,9 +23,10 @@
 #define KNEE_DB 6.0
 
 typedef struct {
-    vDSP_biquad_SetupD setup[2];  /* NULL = no filtering on that channel */
-    int sections[2];
-    double delay[2][2 * MAX_SECTIONS + 2];
+    /* 0 = left/mid, 1 = right/side, 2 = voice boost (centre only). NULL = none. */
+    vDSP_biquad_SetupD setup[3];
+    int sections[3];
+    double delay[3][2 * MAX_SECTIONS + 2];
     int mode;
     double preamp;
     int bypass;
@@ -79,7 +80,7 @@ struct EQEngine {
 
 static void plan_free(Plan *plan) {
     if (!plan) return;
-    for (int c = 0; c < 2; c++)
+    for (int c = 0; c < 3; c++)
         if (plan->setup[c]) vDSP_biquad_DestroySetupD(plan->setup[c]);
     free(plan);
 }
@@ -163,7 +164,8 @@ static int plan_set_channel(Plan *plan, int channel, const EQBiquad *filters, in
 
 int eq_engine_set_plan(EQEngine *e, const EQBiquad *a, int countA, const EQBiquad *b, int countB,
                        int mode, double preampLinear, int bypass, int autoGain,
-                       const EQCompressor *compressor) {
+                       const EQCompressor *compressor,
+                       const EQBiquad *voice, int countVoice) {
     plan_free(atomic_exchange(&e->retired, NULL));
     Plan *plan = calloc(1, sizeof(Plan));
     if (!plan) return -1;
@@ -176,7 +178,8 @@ int eq_engine_set_plan(EQEngine *e, const EQBiquad *a, int countA, const EQBiqua
         plan->compress = 1;
         plan->compressor = *compressor;
     }
-    if (plan_set_channel(plan, 0, a, countA) || plan_set_channel(plan, 1, b, countB)) {
+    if (plan_set_channel(plan, 0, a, countA) || plan_set_channel(plan, 1, b, countB)
+        || plan_set_channel(plan, 2, voice, countVoice)) {
         plan_free(plan);
         return -1;
     }
@@ -195,7 +198,7 @@ static void adopt_pending(EQEngine *e) {
     if (!old) return;
     /* carry filter memory across when the shape of the chain is unchanged */
     if (old->mode == next->mode && old->bypass == next->bypass)
-        for (int c = 0; c < 2; c++)
+        for (int c = 0; c < 3; c++)
             if (old->sections[c] == next->sections[c])
                 memcpy(next->delay[c], old->delay[c],
                        sizeof(double) * (size_t)(2 * next->sections[c] + 2));
@@ -229,6 +232,17 @@ static void run_plan(Plan *plan, const double *inL, const double *inR,
     for (int i = 0; i < n; i++) {
         outL[i] = midSide ? y0[i] + y1[i] : y0[i];
         outR[i] = midSide ? y0[i] - y1[i] : y1[i];
+    }
+    if (!plan->setup[2]) return;
+    /* Voice boost works on what both speakers share, whatever mode the EQ is in. */
+    for (int i = 0; i < n; i++) {
+        x0[i] = 0.5 * (outL[i] + outR[i]);
+        x1[i] = 0.5 * (outL[i] - outR[i]);
+    }
+    run_channel(plan, 2, x0, y0, n);
+    for (int i = 0; i < n; i++) {
+        outL[i] = y0[i] + x1[i];
+        outR[i] = y0[i] - x1[i];
     }
 }
 

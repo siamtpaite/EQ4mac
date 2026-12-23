@@ -31,12 +31,14 @@ void eq_engine_destroy(EQEngine *engine); /* only after audio has stopped */
 
 /* Publishes a new filter setup. The audio thread picks it up and crossfades.
  * `a` drives left (or mid), `b` drives right (or side). Stereo mode ignores `b`.
+ * `voice` filters only the centre (what left and right share); count 0 = off.
  * Returns 0 on success. */
 int eq_engine_set_plan(EQEngine *engine,
                        const EQBiquad *a, int countA,
                        const EQBiquad *b, int countB,
                        int mode, double preampLinear, int bypass, int autoGain,
-                       const EQCompressor * _Nullable compressor); /* NULL = off */
+                       const EQCompressor * _Nullable compressor, /* NULL = off */
+                       const EQBiquad * _Nullable voice, int countVoice);
 
 typedef struct {
     float inputPeak;       /* largest input sample since last read */

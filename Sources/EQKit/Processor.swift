@@ -15,13 +15,17 @@ public final class Processor {
     deinit { eq_engine_destroy(handle) }
 
     @discardableResult
-    public func apply(_ settings: EQSettings) -> Bool {
-        let a = settings.filters(curve: 0, sampleRate: sampleRate)
-        let b = settings.mode == .stereo ? a : settings.filters(curve: 1, sampleRate: sampleRate)
+    public func apply(_ settings: EQSettings, volumeDrop: Double = 0) -> Bool {
+        let a = settings.filters(curve: 0, sampleRate: sampleRate, volumeDrop: volumeDrop)
+        let b = settings.mode == .stereo ? a : settings.filters(curve: 1, sampleRate: sampleRate, volumeDrop: volumeDrop)
+        let voice = settings.voiceBoost ? VoiceBoost.filters(sampleRate: sampleRate) : []
+        // low-volume mode gives back some headroom so the added bass doesn't hit the limiter
+        let preamp = settings.preampDB + (settings.lowVolume ? LowVolume(drop: volumeDrop).trimDB : 0)
         func publish(_ compressor: UnsafePointer<EQCompressor>?) -> Bool {
             eq_engine_set_plan(handle, a, Int32(a.count), b, Int32(b.count),
-                               Int32(settings.mode.rawValue), pow(10, settings.preampDB / 20),
-                               settings.bypass ? 1 : 0, settings.autoGain ? 1 : 0, compressor) == 0
+                               Int32(settings.mode.rawValue), pow(10, preamp / 20),
+                               settings.bypass ? 1 : 0, settings.autoGain ? 1 : 0, compressor,
+                               voice, Int32(voice.count)) == 0
         }
         guard var compressor = settings.compression.compressor else { return publish(nil) }
         return withUnsafePointer(to: &compressor) { publish($0) }

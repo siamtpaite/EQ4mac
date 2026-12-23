@@ -1,5 +1,6 @@
 import AppKit
 import EQKit
+import ServiceManagement
 import SwiftUI
 
 /// Checks the real capture path on this Mac: plays a quiet tone in a helper
@@ -98,6 +99,27 @@ enum SelfTest {
         finish(ok ? 0 : 1)
     }
 
+    /// Registers the login item, reads it back and removes it again.
+    @MainActor static func runLogin(report: URL) {
+        var lines: [String] = []
+        let service = SMAppService.mainApp
+        let wasOn = service.status == .enabled
+        lines.append("before: status \(service.status.rawValue)")
+        var ok = false
+        do {
+            if !wasOn { try service.register() }
+            lines.append("registered: status \(service.status.rawValue) (1 = on, 2 = needs approval)")
+            ok = service.status == .enabled || service.status == .requiresApproval
+            if !wasOn { try service.unregister() }
+            lines.append("removed again: status \(service.status.rawValue)")
+        } catch {
+            lines.append(error.localizedDescription)
+        }
+        lines.append(ok ? "RESULT: PASS" : "RESULT: FAIL")
+        try? lines.joined(separator: "\n").appending("\n").write(to: report, atomically: true, encoding: .utf8)
+        exit(ok ? 0 : 1)
+    }
+
     /// The real system-wide route: capture everything but ourselves, play it on the
     /// current output. Audible: a quiet tone for a few seconds.
     static func runSystem(report: URL) {
@@ -173,6 +195,11 @@ enum SelfTest {
         }
         state.setMode(.midSide)
         state.setCompression(.medium)
+        state.setOutput(uid: "snapshot", name: "Mac mini Speakers", volumeDB: -12)
+        state.setVoiceBoost(true)
+        state.setLowVolume(true)
+        state.savePreset("Film")
+        state.setOutput(uid: "snapshot", name: "Mac mini Speakers", volumeDB: -26)
         let before: [Float] = (0..<SpectrumAnalyzer.pointCount).map { i in
             let x = Float(i)
             let slope: Float = -38 - x * 0.18
@@ -180,7 +207,7 @@ enum SelfTest {
         }
         state.showPreview(before: before, after: before.map { $0 + 5 })
 
-        let size = NSSize(width: 1100, height: 700)
+        let size = NSSize(width: 1100, height: 760)
         let host = NSHostingView(rootView: ContentView(state: state).frame(width: size.width, height: size.height)
             .background(Color(white: 0.13)).environment(\.colorScheme, .dark))
         host.frame = NSRect(origin: .zero, size: size)

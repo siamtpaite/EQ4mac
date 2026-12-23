@@ -9,10 +9,12 @@ struct ContentView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Header(state: state)
+            PresetRow(state: state)
             Messages(state: state)
             SpectrumView(state: state).frame(minHeight: 180)
             BandSliders(state: state).frame(minHeight: 220)
             CompressionRow(state: state)
+            FilmRow(state: state)
             Footer(state: state)
         }
         .padding(18)
@@ -64,6 +66,59 @@ private struct Header: View {
                 .pickerStyle(.segmented).fixedSize()
             }
         }
+    }
+}
+
+private struct PresetRow: View {
+    let state: EQEngineState
+    private let login = LoginItem.shared
+
+    var body: some View {
+        HStack(spacing: 12) {
+            Text("Preset")
+            Menu(state.activePresetName ?? (state.presets.isEmpty ? "None saved yet" : "Not saved")) {
+                ForEach(state.presets, id: \.name) { preset in
+                    Toggle(preset.name, isOn: Binding(get: { state.activePresetName == preset.name },
+                                                      set: { _ in state.applyPreset(preset.name) }))
+                }
+                if !state.presets.isEmpty {
+                    Divider()
+                    Menu("Delete") {
+                        ForEach(state.presets, id: \.name) { preset in
+                            Button(preset.name) { state.deletePreset(preset.name) }
+                        }
+                    }
+                }
+                Divider()
+                Toggle("Remember settings for each output",
+                       isOn: Binding(get: { state.remembersPerOutput }, set: { state.setRemembersPerOutput($0) }))
+            }
+            .frame(width: 180)
+            Button("Save as…") { save() }
+            if state.remembersPerOutput && !state.outputName.isEmpty {
+                Text("Settings are remembered for \(state.outputName).")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            if let problem = login.problem {
+                Text(problem).font(.caption).foregroundStyle(.orange).lineLimit(2)
+            }
+            Toggle("Open at login", isOn: Binding(get: { login.isOn }, set: { login.set($0) }))
+        }
+    }
+
+    private func save() {
+        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        field.stringValue = state.activePresetName ?? ""
+        field.placeholderString = "Film, Music, Headphones…"
+        let alert = NSAlert()
+        alert.messageText = "Save these settings as a preset"
+        alert.informativeText = "Using an existing name replaces that preset."
+        alert.accessoryView = field
+        alert.addButton(withTitle: "Save")
+        alert.addButton(withTitle: "Cancel")
+        alert.window.initialFirstResponder = field
+        if alert.runModal() == .alertFirstButtonReturn { state.savePreset(field.stringValue) }
     }
 }
 
@@ -269,6 +324,7 @@ private struct CompressionRow: View {
                 ForEach(CompressionLevel.allCases, id: \.self) { Text($0.title).tag($0) }
             }
             .pickerStyle(.segmented).fixedSize()
+            .help("For films: lifts quiet sound and softens loud sound.")
             Text("For films: lifts quiet sound and softens loud sound.")
                 .font(.caption).foregroundStyle(.secondary)
             Spacer()
@@ -279,6 +335,36 @@ private struct CompressionRow: View {
             Text("by Siam T. Paite")
                 .font(.caption).foregroundStyle(.secondary).fixedSize()
         }
+    }
+}
+
+private struct FilmRow: View {
+    let state: EQEngineState
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Toggle("Voice boost", isOn: Binding(get: { state.settings.voiceBoost }, set: { state.setVoiceBoost($0) }))
+                .help("Lifts speech in the centre of the sound. Centred music is lifted too.")
+            Toggle("Low-volume mode", isOn: Binding(get: { state.settings.lowVolume }, set: { state.setLowVolume($0) }))
+                .disabled(state.volumeDB == nil && !state.settings.lowVolume)
+                .help("Adds back the bass and treble your ears lose as you turn the volume down.")
+            Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            if state.settings.lowVolume && state.volumeDB != nil && state.volumeDB != state.normalVolumeDB {
+                Button("This is my normal volume") { state.setNormalVolume() }
+                    .controlSize(.small)
+            }
+            Spacer()
+        }
+    }
+
+    private var status: String {
+        if state.volumeDB == nil {
+            return state.outputName.isEmpty ? "" : "\(state.outputName) doesn't tell macOS its volume, so low-volume mode can't work on it."
+        }
+        guard state.settings.lowVolume else { return "Set your usual volume before switching low-volume mode on." }
+        let now = state.lowVolumeNow
+        if now.bassDB < 0.05 { return "At your normal volume, so nothing is added. Turn down to hear it." }
+        return String(format: "Adding bass %+.1f dB and treble %+.1f dB.", now.bassDB, now.trebleDB)
     }
 }
 

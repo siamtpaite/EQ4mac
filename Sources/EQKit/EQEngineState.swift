@@ -12,7 +12,7 @@ public final class EQEngineState {
         didSet {
             guard settings != oldValue else { return }
             save()
-            audio?.processor.apply(settings)
+            applyToAudio()
             updateResponse()
         }
     }
@@ -34,6 +34,14 @@ public final class EQEngineState {
     /// Which curve the sliders edit: 0 = left/mid/both, 1 = right/side.
     public var selectedCurve = 0
 
+    public private(set) var presets: [Preset] = []
+    public private(set) var remembersPerOutput = true
+    /// The current default output, tracked whether or not the EQ is on.
+    public private(set) var outputName = ""
+    /// The output's own volume in dB, or nil if it doesn't report one (many monitors).
+    public private(set) var volumeDB: Double?
+    public private(set) var normalVolumeDB: Double?
+
     public private(set) var spectrumBefore = [Float](repeating: SpectrumAnalyzer.floorDB, count: SpectrumAnalyzer.pointCount)
     public private(set) var spectrumAfter = [Float](repeating: SpectrumAnalyzer.floorDB, count: SpectrumAnalyzer.pointCount)
     public private(set) var outputPeakDB: Float = -100
@@ -54,6 +62,13 @@ public final class EQEngineState {
     @ObservationIgnored private let audioQueue = DispatchQueue(label: "eq4mac.audio-setup")
     @ObservationIgnored private var tick = 0
 
+    @ObservationIgnored private var outputUID: String?
+    @ObservationIgnored private var outputDevice: AudioObjectID?
+    @ObservationIgnored private var profiles: [String: EQSettings] = [:]
+    @ObservationIgnored private var normalVolumes: [String: Double] = [:]
+    @ObservationIgnored private var followingDefault = false
+    @ObservationIgnored private var volumeListeners: [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)] = []
+
     public init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
         if let data = defaults.data(forKey: "settings"),
@@ -64,13 +79,39 @@ public final class EQEngineState {
         } else {
             settings = EQSettings()
         }
+        presets = decode([Preset].self, "presets") ?? []
+        profiles = decode([String: EQSettings].self, "outputs") ?? [:]
+        normalVolumes = decode([String: Double].self, "normalVolumes") ?? [:]
+        remembersPerOutput = defaults.object(forKey: "perOutput") as? Bool ?? true
         updateResponse()
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, _ key: String) -> T? {
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(type, from: $0) }
+    }
+
+    private func store<T: Encodable>(_ value: T, _ key: String) {
+        if let data = try? JSONEncoder().encode(value) { defaults.set(data, forKey: key) }
+    }
+
+    /// How far the volume is below the level the listener calls normal.
+    private var volumeDrop: Double {
+        guard let volumeDB, let normalVolumeDB else { return 0 }
+        return max(0, normalVolumeDB - volumeDB)
+    }
+
+    public var lowVolumeNow: LowVolume { LowVolume(drop: volumeDrop) }
+
+    private func applyToAudio() {
+        // while switching outputs, the new output's settings mustn't reach the old one
+        guard let audio, outputDevice == nil || audio.deviceID == outputDevice else { return }
+        audio.processor.apply(settings, volumeDrop: volumeDrop)
     }
 
     private func updateResponse() {
         let indices = settings.mode == .stereo ? [0] : [0, 1]
         responseCurves = indices.map { index in
-            let filters = settings.filters(curve: index, sampleRate: sampleRate)
+            let filters = settings.filters(curve: index, sampleRate: sampleRate, volumeDrop: volumeDrop)
             return (0..<SpectrumAnalyzer.pointCount).map {
                 Float(responseDB(of: filters, at: SpectrumAnalyzer.frequency(ofPoint: $0), sampleRate: sampleRate))
             }
@@ -98,7 +139,144 @@ public final class EQEngineState {
     }
 
     private func save() {
-        if let data = try? JSONEncoder().encode(settings) { defaults.set(data, forKey: "settings") }
+        store(settings, "settings")
+        if remembersPerOutput, let uid = outputUID {
+            profiles[uid] = settings
+            store(profiles, "outputs")
+        }
+    }
+
+    // MARK: - Presets
+
+    /// The saved preset that matches what you're hearing, if any.
+    public var activePresetName: String? {
+        presets.first { $0.settings.sound == settings.sound }?.name
+    }
+
+    /// Saving under an existing name replaces that preset.
+    public func savePreset(_ name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        let preset = Preset(name: name, settings: settings.sound)
+        if let i = presets.firstIndex(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }) {
+            presets[i] = preset
+        } else {
+            presets.append(preset)
+            presets.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        }
+        store(presets, "presets")
+    }
+
+    public func applyPreset(_ name: String) {
+        guard let preset = presets.first(where: { $0.name == name }) else { return }
+        var next = preset.settings
+        next.bypass = settings.bypass
+        if next.mode == .stereo { selectedCurve = 0 }
+        if next.lowVolume { rememberNormalVolumeIfUnset() }
+        settings = next
+        notice = nil
+    }
+
+    public func deletePreset(_ name: String) {
+        presets.removeAll { $0.name == name }
+        store(presets, "presets")
+    }
+
+    // MARK: - Outputs
+
+    public func setRemembersPerOutput(_ on: Bool) {
+        remembersPerOutput = on
+        defaults.set(on, forKey: "perOutput")
+        if on { save() }
+    }
+
+    /// Called when the default output (or its volume) is first seen or changes.
+    public func setOutput(uid: String, name: String, volumeDB: Double?) {
+        let changed = uid != outputUID
+        outputName = name
+        if changed {
+            // nil on the very first run, or after updating from a version without this
+            let previous = defaults.string(forKey: "lastOutput")
+            outputUID = uid
+            defaults.set(uid, forKey: "lastOutput")
+            normalVolumeDB = normalVolumes[uid]
+            self.volumeDB = volumeDB
+            if remembersPerOutput, let previous, previous != uid {
+                if let saved = profiles[uid] {
+                    var next = saved
+                    next.bypass = settings.bypass
+                    settings = next
+                } else if settings.sound != settings.forNewOutput.sound {
+                    settings = settings.forNewOutput
+                    notice = "First time on “\(name)”, so it starts flat. Your other outputs keep their settings."
+                }
+                if settings.mode == .stereo { selectedCurve = 0 }
+            }
+            save()
+        } else if self.volumeDB != volumeDB {
+            self.volumeDB = volumeDB
+        } else {
+            return
+        }
+        if settings.lowVolume { rememberNormalVolumeIfUnset() }
+        applyToAudio()
+        updateResponse()
+    }
+
+    private func rememberNormalVolumeIfUnset() {
+        if normalVolumeDB == nil { setNormalVolume() }
+    }
+
+    /// Takes the current volume as "normal": low-volume mode adds nothing at or above it.
+    public func setNormalVolume() {
+        guard let uid = outputUID, let volumeDB else { return }
+        normalVolumeDB = volumeDB
+        normalVolumes[uid] = volumeDB
+        store(normalVolumes, "normalVolumes")
+        applyToAudio()
+        updateResponse()
+    }
+
+    public func setVoiceBoost(_ on: Bool) { settings.voiceBoost = on }
+
+    public func setLowVolume(_ on: Bool) {
+        if on { rememberNormalVolumeIfUnset() }
+        settings.lowVolume = on
+    }
+
+    /// Watches which output is in use and how loud it is. Only reads; needs no permission.
+    public func followOutputDevice() {
+        if !followingDefault {
+            followingDefault = true
+            var address = HAL.address(kAudioHardwarePropertyDefaultOutputDevice)
+            AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, .main) { [weak self] _, _ in
+                MainActor.assumeIsolated { self?.readOutput() }
+            }
+        }
+        readOutput()
+    }
+
+    public func readOutput() {
+        guard followingDefault, let device = HAL.defaultOutput,
+              let uid = HAL.string(device, kAudioDevicePropertyDeviceUID) else { return }
+        if device != outputDevice {
+            for (object, address, block) in volumeListeners {
+                var address = address
+                AudioObjectRemovePropertyListenerBlock(object, &address, .main, block)
+            }
+            volumeListeners = []
+            outputDevice = device
+            for var address in HAL.volumeAddresses(device) {
+                let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+                    MainActor.assumeIsolated { self?.readOutput() }
+                }
+                if AudioObjectAddPropertyListenerBlock(device, &address, .main, block) == noErr {
+                    volumeListeners.append((device, address, block))
+                }
+            }
+        }
+        setOutput(uid: uid, name: HAL.string(device, kAudioObjectPropertyName) ?? "Output",
+                  volumeDB: HAL.outputVolumeDB(device))
     }
 
     // MARK: - Editing
@@ -137,6 +315,8 @@ public final class EQEngineState {
         next.secondCurveEdited = false
         next.preampDB = 0
         next.compression = .off
+        next.voiceBoost = false
+        next.lowVolume = false
         next.exactFilters = []
         next.exactName = nil
         settings = next
@@ -214,9 +394,9 @@ public final class EQEngineState {
             return
         }
         isStarting = true
-        let initial = settings
+        let initial = settings, drop = volumeDrop
         audioQueue.async {
-            let result = Result { try SystemAudio(source: .system, settings: initial) }
+            let result = Result { try SystemAudio(source: .system, settings: initial, volumeDrop: drop) }
             DispatchQueue.main.async { [weak self] in
                 MainActor.assumeIsolated { self?.finishStart(result, ticket: ticket, attempt: attempt) }
             }
@@ -238,7 +418,7 @@ public final class EQEngineState {
         switch result {
         case .success(let audio):
             self.audio = audio
-            audio.processor.apply(settings)   // may have changed while we were starting
+            applyToAudio()   // settings may have changed while we were starting
             isRunning = true
             errorMessage = nil
             deviceName = audio.deviceName

@@ -45,6 +45,33 @@ enum HAL {
         return id == 0 ? nil : id
     }
 
+    /// Where an output keeps its volume: the main element, or else each stereo channel.
+    static func volumeAddresses(_ device: AudioObjectID) -> [AudioObjectPropertyAddress] {
+        let all = (0...2).map {
+            AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyVolumeScalar,
+                                       mScope: kAudioObjectPropertyScopeOutput, mElement: AudioObjectPropertyElement($0))
+        }.filter { address in
+            var address = address
+            return AudioObjectHasProperty(device, &address)
+        }
+        return all.first?.mElement == kAudioObjectPropertyElementMain ? [all[0]] : all
+    }
+
+    /// The louder channel's volume in dB, so balance doesn't count as turning down.
+    ///
+    /// Converts the slider position rather than reading the dB property: some
+    /// Bluetooth speakers report 0 dB there whatever the volume is.
+    static func outputVolumeDB(_ device: AudioObjectID) -> Double? {
+        volumeAddresses(device).compactMap { address -> Double? in
+            var address = address, value = Float32(0)
+            var size = UInt32(MemoryLayout<Float32>.size)
+            guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value) == noErr else { return nil }
+            address.mSelector = kAudioDevicePropertyVolumeScalarToDecibels   // converts in place
+            let status = AudioObjectGetPropertyData(device, &address, 0, nil, &size, &value)
+            return status == noErr && value.isFinite ? Double(value) : nil
+        }.max()
+    }
+
     static func processObject(pid: pid_t) -> AudioObjectID? {
         var a = address(kAudioHardwarePropertyTranslatePIDToProcessObject)
         var pid = pid, object = AudioObjectID(0)
@@ -84,7 +111,7 @@ public final class SystemAudio: @unchecked Sendable {
     private var ioProc: AudioDeviceIOProcID?
     private let context = UnsafeMutablePointer<EQIOContext>.allocate(capacity: 1)
 
-    public init(source: Source, settings: EQSettings) throws {
+    public init(source: Source, settings: EQSettings, volumeDrop: Double = 0) throws {
         guard #available(macOS 14.2, *) else { throw AudioError(message: "EQ4mac needs macOS 14.2 or later.") }
         guard let device = HAL.defaultOutput,
               let uid = HAL.string(device, kAudioDevicePropertyDeviceUID) else {
@@ -166,7 +193,7 @@ public final class SystemAudio: @unchecked Sendable {
         guard let processor = Processor(sampleRate: rate > 0 ? rate : 48000) else {
             throw AudioError(message: "Unsupported sample rate.")
         }
-        processor.apply(settings)
+        processor.apply(settings, volumeDrop: volumeDrop)
 
         var stereo: (UInt32, UInt32) = (1, 2)
         var stereoAddress = HAL.address(kAudioDevicePropertyPreferredChannelsForStereo, kAudioObjectPropertyScopeOutput)

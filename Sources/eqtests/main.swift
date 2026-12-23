@@ -423,6 +423,129 @@ check((try? PresetImporter.parse("Filter 1: ON PK Fc abc Hz Gain nan dB Q 0")) =
 }
 MainActor.assumeIsolated { appStateTests() }
 
+// MARK: voice boost
+do {
+    var s = EQSettings()
+    s.voiceBoost = true
+    let (speech, _) = gainDB(s, at: 2500)
+    let (bass, _) = gainDB(s, at: 100)
+    let (sides, _) = gainDB(s, at: 2500, mono: false)
+    check(speech > 4.5 && speech < 6.5, "voice boost lifts speech in the centre", String(format: "%+.2f dB at 2.5 kHz", speech))
+    check(abs(bass) < 0.2, "voice boost leaves bass alone", String(format: "%+.2f dB at 100 Hz", bass))
+    check(abs(sides) < 0.01, "voice boost leaves the sides alone", String(format: "%+.3f dB", sides))
+    s.mode = .leftRight
+    let (lr, _) = gainDB(s, at: 2500)
+    check(abs(lr - speech) < 0.01, "voice boost works the same in left/right mode")
+    s.bypass = true
+    let (off, _) = gainDB(s, at: 2500)
+    check(abs(off) < 0.01, "bypass also switches voice boost off")
+}
+
+// MARK: low-volume mode
+do {
+    check(LowVolume(drop: 0).bassDB == 0 && LowVolume(drop: -10).bassDB == 0 && LowVolume(drop: .nan).bassDB == 0,
+          "low-volume mode adds nothing at or above normal volume")
+    let deep = LowVolume(drop: 80)
+    check(deep.bassDB == 9 && deep.trebleDB == 3, "low-volume lift is capped")
+    var s = EQSettings()
+    s.lowVolume = true
+    func level(_ f: Double, _ drop: Double) -> Double {
+        let p = Processor(sampleRate: 48000)!
+        p.apply(s, volumeDrop: drop)
+        let x = sine(f, amplitude: 0.05, count: 48000)
+        let out = p.process(left: x, right: x)
+        return 20 * log10(rms(out.left[24000...]) / rms(x[24000...]))
+    }
+    check(abs(level(1000, 0)) < 0.05 && abs(level(40, 0)) < 0.05, "at normal volume the sound is unchanged")
+    let low = level(40, 20), mid = level(1000, 20), high = level(14000, 20)
+    check(low - mid > 5 && high - mid > 1.5 && mid < -2.5 && mid > -3.5, "turned down, bass and treble are lifted",
+          String(format: "40 Hz %+.1f, 1 kHz %+.1f, 14 kHz %+.1f dB", low, mid, high))
+    check(s.filters(curve: 0, sampleRate: 48000, volumeDrop: 0).count == s.filters(curve: 0, sampleRate: 48000, volumeDrop: 30).count,
+          "volume changes keep the same filter count")
+
+    let p = Processor(sampleRate: 48000)!
+    let x = sine(100, amplitude: 0.1, count: 96000)
+    var out: [Float] = []
+    var index = 0, step = 0
+    while index < x.count {
+        let end = min(x.count, index + 4800)
+        var next = EQSettings()
+        next.lowVolume = step % 6 < 3
+        next.voiceBoost = step % 4 < 2
+        p.apply(next, volumeDrop: Double(step % 5) * 2)
+        let chunk = Array(x[index..<end])
+        out += p.process(left: chunk, right: chunk).left
+        index = end; step += 1
+    }
+    let jump = (200..<out.count).map { abs(out[$0] - out[$0 - 1]) }.max()!
+    check(jump < 0.0035, "volume steps and the two switches make no click", "largest step \(jump)")
+}
+
+// MARK: presets and outputs
+@MainActor func presetTests() {
+    let suite = "eq4mac.tests.presets"
+    let defaults = UserDefaults(suiteName: suite)!
+    defaults.removePersistentDomain(forName: suite)
+    defer { defaults.removePersistentDomain(forName: suite) }
+
+    // settings from before presets existed belong to the first output seen
+    let state = EQEngineState(defaults: defaults)
+    state.setGain(6, band: 1)
+    state.setOutput(uid: "speakers", name: "Speakers", volumeDB: -10)
+    check(state.sliderValues[1] == 6, "the first output keeps the settings you already had")
+
+    state.savePreset("  Film ")
+    check(state.presets.map(\.name) == ["Film"] && state.activePresetName == "Film", "a preset saves under its trimmed name")
+    state.setBypass(true)
+    check(state.activePresetName == "Film", "bypass isn't part of a preset")
+    state.setBypass(false)
+    state.setGain(-4, band: 1)
+    check(state.activePresetName == nil, "an edit shows as not saved")
+    state.savePreset("film")
+    check(state.presets.count == 1 && state.presets[0].name == "film", "saving under the same name replaces")
+    state.savePreset("")
+    check(state.presets.count == 1, "a blank name saves nothing")
+    state.setVoiceBoost(true)
+    state.savePreset("Speech")
+    state.applyPreset("film")
+    check(!state.settings.voiceBoost && state.sliderValues[1] == -4, "applying a preset restores its sound")
+
+    state.setOutput(uid: "phones", name: "Headphones", volumeDB: -20)
+    check(state.settings.curves[0].isFlat && state.notice?.contains("Headphones") == true, "a new output starts flat and says so")
+    state.setGain(3, band: 5)
+    state.setOutput(uid: "speakers", name: "Speakers", volumeDB: -10)
+    check(state.sliderValues[1] == -4 && state.sliderValues[5] == 0, "the speakers get their settings back")
+    state.setOutput(uid: "phones", name: "Headphones", volumeDB: -20)
+    check(state.sliderValues[5] == 3 && state.sliderValues[1] == 0, "so do the headphones")
+
+    // a restart on the same output changes nothing; a restart on another one switches
+    let again = EQEngineState(defaults: defaults)
+    again.setOutput(uid: "speakers", name: "Speakers", volumeDB: -10)
+    check(again.sliderValues[1] == -4 && again.presets.count == 2, "presets and outputs survive a restart")
+
+    // low-volume mode measures from the level where it was switched on
+    again.setLowVolume(true)
+    check(again.normalVolumeDB == -10 && again.lowVolumeNow.bassDB == 0, "switching on takes this volume as normal")
+    again.setOutput(uid: "speakers", name: "Speakers", volumeDB: -30)
+    check(abs(again.lowVolumeNow.bassDB - 6) < 1e-9, "turning down adds bass", "\(again.lowVolumeNow.bassDB)")
+    check(again.responseCurves[0][2] > 3, "the graph shows the added bass")
+    again.setOutput(uid: "speakers", name: "Speakers", volumeDB: -4)
+    check(again.lowVolumeNow.bassDB == 0, "turning up past normal adds nothing")
+    again.setOutput(uid: "monitor", name: "Monitor", volumeDB: nil)
+    check(again.volumeDB == nil && again.lowVolumeNow.bassDB == 0, "an output without a volume reading adds nothing")
+
+    again.setRemembersPerOutput(false)
+    again.setOutput(uid: "speakers", name: "Speakers", volumeDB: -10)
+    again.setGain(9, band: 0)
+    again.setOutput(uid: "phones", name: "Headphones", volumeDB: -20)
+    check(again.sliderValues[0] == 9, "with remembering off, settings follow you")
+
+    again.deletePreset("Speech")
+    check(EQEngineState(defaults: defaults).presets.map(\.name) == ["film"], "a deleted preset stays deleted")
+    check(!again.isRunning && !again.isStarting, "presets never started audio")
+}
+MainActor.assumeIsolated { presetTests() }
+
 // MARK: spectrum
 do {
     let analyzer = SpectrumAnalyzer()
